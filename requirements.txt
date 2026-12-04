@@ -1,0 +1,7 @@
+pandas
+openpyxl
+numpy
+scipy
+matplotlib
+plotly
+anthropic

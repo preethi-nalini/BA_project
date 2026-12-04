@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+site/
+*.html
+.env*.local
+.vercel/
+.vercel
