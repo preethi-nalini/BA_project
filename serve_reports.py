@@ -114,10 +114,14 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     cli.add_argument("--host", default="0.0.0.0")
     cli.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8000)))
+    cli.add_argument("--build-only", action="store_true",
+                     help="Generate ./site/ and exit without serving (used by the Vercel build).")
     args = cli.parse_args()
 
     print("Building reports...", flush=True)
     build()
+    if args.build_only:
+        return
     handler = partial(SimpleHTTPRequestHandler, directory=str(SITE))
     httpd = ThreadingHTTPServer((args.host, args.port), handler)
     print(f"Serving reports on http://localhost:{args.port}/", flush=True)
