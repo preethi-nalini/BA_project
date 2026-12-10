@@ -9,6 +9,7 @@ Optional: GEMINI_MODEL (default gemini-flash-latest).
 """
 import json
 import os
+import re
 from http.server import BaseHTTPRequestHandler
 
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
@@ -63,14 +64,31 @@ def clean_messages(raw_msgs):
     return msgs
 
 
-def fallback_model(client):
-    """First Flash (else Pro) chat model this key can use, if the configured one does not exist."""
-    names = [m.name.split("/", 1)[-1] for m in client.models.list() if "generateContent" in (m.supported_actions or [])]
-    for want in ("flash-latest", "flash", "pro"):
-        for nm in names:
-            if want in nm and not any(x in nm for x in ("image", "tts", "live", "embedding")):
-                return nm
-    return None
+SKIP_WORDS = ("image", "tts", "live", "embedding", "audio", "computer-use", "robotics", "learnlm", "gemma")
+WORKING_MODEL = None           # remembered while this function instance stays warm
+
+
+def candidate_models(client):
+    """Chat models this key lists, best first: *-latest aliases, then Flash by newest version, then Pro."""
+    names = set()
+    for m in client.models.list():
+        nm = m.name.split("/", 1)[-1]
+        if "generateContent" in (m.supported_actions or []) and nm.startswith("gemini") \
+                and not any(w in nm for w in SKIP_WORDS):
+            names.add(nm)
+
+    def rank(nm):
+        v = re.search(r"gemini-(\d+(?:\.\d+)?)", nm)
+        return ("latest" not in nm, "flash" not in nm, -(float(v.group(1)) if v else 0),
+                "preview" in nm or "exp" in nm, "lite" in nm, nm)
+    return sorted(names, key=rank)
+
+
+def model_missing(e):
+    """True when Gemini says the model does not exist / is not available for this key."""
+    msg = str(getattr(e, "message", "") or e).lower()
+    return e.code == 404 or (e.code in (400, 403) and "model" in msg and
+                             any(w in msg for w in ("not found", "not supported", "no longer", "not available")))
 
 
 def answer(messages, context):
@@ -85,8 +103,9 @@ def answer(messages, context):
     contents = [types.Content(role="user" if m["role"] == "user" else "model", parts=[types.Part(text=m["content"])])
                 for m in messages]
     config = types.GenerateContentConfig(system_instruction=AI_SYSTEM + "\n\n" + context)
-    model, sent, last = MODEL, False, None
-    for attempt in range(2):
+    global WORKING_MODEL
+    model, sent, last, tried, queue = WORKING_MODEL or MODEL, False, None, [], None
+    while True:
         try:
             for chunk in client.models.generate_content_stream(model=model, contents=contents, config=config):
                 last = chunk
@@ -97,20 +116,29 @@ def answer(messages, context):
                 if text:
                     sent = True
                     yield text
+            WORKING_MODEL = model
             break
         except errors.ClientError as e:
-            if e.code == 404 and not sent and attempt == 0:
-                other = fallback_model(client)
-                if other and other != model:
-                    model = other
+            if model_missing(e) and not sent:
+                tried.append(model)
+                if queue is None:
+                    try:
+                        queue = [nm for nm in candidate_models(client)]
+                    except Exception:
+                        queue = []
+                queue = [nm for nm in queue if nm not in tried]
+                if queue and len(tried) < 6:
+                    model = queue.pop(0)
                     continue
+                yield ERR + ("**No Gemini model worked for this key.** Tried: " + ", ".join(f"`{t}`" for t in tried) +
+                             ". Open /api/health?models=1 to see the models your key can use, then set GEMINI_MODEL "
+                             "in Vercel to one of them and redeploy.")
+                return
             if e.code == 429:
                 yield ERR + ("**Gemini's usage limit was reached** (free keys allow only a few requests per minute). "
                              "Wait a minute and ask again.")
             elif e.code in (400, 401, 403) and "key" in str(e.message).lower():
                 yield ERR + "**Gemini rejected the API key.** Check GEMINI_API_KEY in Vercel's environment variables and redeploy."
-            elif e.code == 404:
-                yield ERR + f"**Model `{model}` was not found** for this key. Set GEMINI_MODEL in Vercel to another model."
             else:
                 yield ERR + f"**Gemini API error {e.code}:** {e.message}"
             return
