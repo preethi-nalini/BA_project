@@ -1,0 +1,6 @@
+venv/
+.venv/
+public/
+__pycache__/
+.env*
+*.html

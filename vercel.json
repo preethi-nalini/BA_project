@@ -1,0 +1,7 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "echo 'Packages are installed in the build step'",
+  "buildCommand": "python3 -m venv /tmp/buildenv && /tmp/buildenv/bin/pip install -q -r requirements-build.txt && /tmp/buildenv/bin/python build_site.py",
+  "outputDirectory": "public"
+}

@@ -1,0 +1,2 @@
+# Packages for the AI chatbot functions in api/ (Vercel installs these for the functions)
+google-genai

@@ -1,0 +1,10 @@
+# Not uploaded to GitHub
+venv/
+.venv/
+public/
+__pycache__/
+.DS_Store
+.env*
+.vercel/
+# Reports are rebuilt by build_site.py, so the HTML files are not needed in the repository
+*.html

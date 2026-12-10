@@ -1,0 +1,8 @@
+# Packages the report programs need (Vercel installs these during the build; also fine on your Mac)
+pandas
+openpyxl
+numpy
+scipy
+matplotlib
+plotly
+clickhouse-connect
