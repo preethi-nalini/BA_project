@@ -4,7 +4,9 @@ Load the car dealer sales from Excel into a ClickHouse database.
 What it creates (in the database "car_sales" by default):
     sales         one row per sale. Engine ReplacingMergeTree: if a Sale ID is loaded again,
                   the newest version replaces the old one, so re-running never duplicates sales.
-    load_log      one row each time this script runs (file, rows read / added / updated / rejected)
+    load_log      one row each time this script runs (file, its SHA-256 fingerprint, rows read / added /
+                  updated / rejected). sales_db_report.py uses the fingerprint to see whether the current
+                  Excel file is already in the database, and runs this script for you if it is not.
     sales_detail  a VIEW with the latest version of every sale plus margin % and discount %.
                   Use this for analysis:  SELECT * FROM car_sales.sales_detail
 
@@ -26,6 +28,7 @@ Then run the analysis on the database:
     python3 sales_db_report.py
 """
 import argparse
+import hashlib
 import os
 import sys
 from datetime import datetime
@@ -110,10 +113,12 @@ def schema(db):
             rows_inserted UInt32,
             rows_updated  UInt32,
             rows_rejected UInt32,
-            replaced      UInt8
+            replaced      UInt8,
+            file_sha256   String
         )
         ENGINE = MergeTree
         ORDER BY loaded_at""",
+        f"ALTER TABLE {db}.load_log ADD COLUMN IF NOT EXISTS file_sha256 String",   # databases made before this column
         f"""CREATE OR REPLACE VIEW {db}.sales_detail AS
         SELECT sale_id, sale_date, salesperson, make, model, vehicle_type, payment,
                dealer_cost, list_price, discount, sale_price, gross_profit,
@@ -137,6 +142,7 @@ if not args.database.replace("_", "").isalnum():
     sys.exit("The database name may only contain letters, digits and _")
 
 print(f"Reading {excel_file} (sheet '{args.sheet}')")
+file_sha256 = hashlib.sha256(excel_file.read_bytes()).hexdigest()   # fingerprint of exactly this version of the file
 raw = pd.read_excel(excel_file, sheet_name=args.sheet)
 missing = [c for c in COLUMNS if c not in raw.columns]
 if missing:
@@ -208,8 +214,10 @@ if rows:
                                                      "sale_price", "gross_profit", "source_file", "loaded_at"])
 inserted = sum(1 for r in rows if r[0] not in existing)
 updated = len(rows) - inserted
-client.insert(f"{db}.load_log", [[now, str(excel_file), rows_read, inserted, updated, len(problems), int(args.replace)]],
-              column_names=["loaded_at", "source_file", "rows_read", "rows_inserted", "rows_updated", "rows_rejected", "replaced"])
+client.insert(f"{db}.load_log", [[now, str(excel_file), rows_read, inserted, updated, len(problems), int(args.replace),
+                                  file_sha256]],
+              column_names=["loaded_at", "source_file", "rows_read", "rows_inserted", "rows_updated", "rows_rejected",
+                            "replaced", "file_sha256"])
 # Merge replaced versions now (ClickHouse would also do it later by itself; the view uses FINAL either way)
 client.command(f"OPTIMIZE TABLE {db}.sales FINAL")
 

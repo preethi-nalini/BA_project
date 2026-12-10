@@ -14,7 +14,8 @@ with a landing page that links to every report.
 | Predictive | `sales_predictive_report.py` | forecasts and simulations |
 | Prescriptive | `sales_prescriptive_report.py` | optimisers and targets |
 
-Not on the website: `load_sales_to_db.py` (loads the Excel file into ClickHouse, run on your Mac),
+Not on the website: `load_sales_to_db.py` (loads the Excel file into ClickHouse; run automatically by
+`sales_db_report.py` when needed),
 `sales_why_report.py` (Claude version, local use only) and `hello.py`.
 
 ## How the website is built (Vercel)
@@ -35,6 +36,9 @@ the other reports are still published and the landing page says the Why? analysi
 
 - Changed a program or the Excel file: upload the new file to GitHub; Vercel redeploys automatically.
 - New sales in ClickHouse (`python3 load_sales_to_db.py`): redeploy in Vercel so the reports pick them up.
+- New sales in the Excel file: upload it to GitHub. During the build, `sales_db_report.py` sees that this
+  version of the file is not in ClickHouse and runs `load_sales_to_db.py` first. This needs a ClickHouse user
+  that may write; with a read-only user the report uses what is already in the database.
 
 ## Run on your Mac
 

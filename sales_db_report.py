@@ -7,6 +7,10 @@ that load_sales_to_db.py fills from the Excel file. Load first, then analyse:
     python3 load_sales_to_db.py          # Excel -> ClickHouse (re-run whenever the Excel changes)
     python3 sales_db_report.py           # ClickHouse -> sales_db_report.html
 
+You can also skip the first step: if car_dealer_sales.xlsx (next to this script, or --excel FILE) is not in
+the database yet, or has changed since it was loaded, this script runs load_sales_to_db.py for you first.
+Use --no-autoload to turn that off.
+
 ClickHouse connection: a server on this Mac by default (localhost:8123, user "default", no password).
 For another server or ClickHouse Cloud set CLICKHOUSE_HOST, CLICKHOUSE_PORT, CLICKHOUSE_USER,
 CLICKHOUSE_PASSWORD and CLICKHOUSE_SECURE=1 (same settings as load_sales_to_db.py).
@@ -54,11 +58,13 @@ The API key stays on your computer: the browser talks to this script, and only t
 On Vercel the same page is built by build_site.py and the chatbot runs in api/ask.py and api/health.py.
 """
 import argparse
+import hashlib
 import html as htmllib
 import json
 import math
 import os
 import re
+import subprocess
 import sys
 import webbrowser
 from pathlib import Path
@@ -102,6 +108,10 @@ cli.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8765)), 
 cli.add_argument("--ask", metavar="QUESTION", help="ask Gemini one question about the data and print the answer")
 cli.add_argument("--model", default=AI_MODEL, help=f"Gemini model id (default {AI_MODEL})")
 cli.add_argument("--no-open", action="store_true", help="do not open the browser")
+cli.add_argument("--excel", help="Excel file to keep the database in step with (default: car_dealer_sales.xlsx "
+                                 "next to this script or in ~/Downloads)")
+cli.add_argument("--no-autoload", action="store_true",
+                 help="do not run load_sales_to_db.py, even if the Excel file is not in the database yet")
 args = cli.parse_args()
 args.host, args.ch_port, args.secure = clean_host(args.host, args.ch_port, args.secure)
 AI_MODEL = args.model
@@ -136,6 +146,50 @@ try:
 except Exception as e:
     sys.exit(f"Could not connect to ClickHouse at {args.host}: {e}\n"
              "Is the server running? (On this Mac:  clickhouse server  in another Terminal window.)")
+
+
+def excel_in_database(client, sha):
+    """True if load_sales_to_db.py has already loaded exactly this version of the Excel file and sales exist."""
+    try:
+        seen = client.query(f"SELECT count() FROM {args.database}.load_log WHERE file_sha256 = {{h:String}}",
+                            parameters={"h": sha}).result_rows[0][0]
+        held = client.query(f"SELECT count() FROM {args.database}.sales_detail").result_rows[0][0]
+        return seen > 0 and held > 0
+    except Exception:
+        return False        # no database / tables yet, or made before fingerprints were recorded
+
+
+# Keep the database in step with the Excel file: load it first if this version of the file is not in it yet
+if args.excel:
+    excel_file = Path(args.excel).expanduser()
+else:
+    excel_file = next((p for p in [folder / "car_dealer_sales.xlsx", Path.home() / "Downloads" / "car_dealer_sales.xlsx"]
+                       if p.exists()), folder / "car_dealer_sales.xlsx")
+loader = folder / "load_sales_to_db.py"
+if args.no_autoload:
+    pass
+elif not excel_file.exists():
+    print(f"Note: {excel_file.name} not found, so the database is used as it is (no automatic load).")
+elif excel_in_database(ch, hashlib.sha256(excel_file.read_bytes()).hexdigest()):
+    print(f"{excel_file.name} is already in the database.")
+elif not loader.exists():
+    print(f"Note: {excel_file.name} is not in the database yet, but {loader.name} is not next to this script, "
+          "so it cannot be loaded automatically.")
+else:
+    print(f"{excel_file.name} is not in the database yet (or has changed): running {loader.name} ...\n", flush=True)
+    cmd = [sys.executable, str(loader), "--excel", str(excel_file), "--database", args.database,
+           "--host", args.host, "--user", args.user]          # the password is passed on through CLICKHOUSE_PASSWORD
+    if args.ch_port:
+        cmd += ["--port", str(args.ch_port)]
+    if args.secure:
+        cmd.append("--secure")
+    result = subprocess.run(cmd)
+    if result.returncode != 0:
+        print(f"\nWARNING: {loader.name} failed (see above). The report uses whatever is already in the database.\n"
+              "(If ClickHouse runs with a read-only user, load the Excel file with a user that may write.)\n")
+    else:
+        print()
+
 try:
     src = ch.query_df(query, parameters=params, settings={"readonly": 2})   # the report never changes the data
     last_load = ch.query(f"SELECT loaded_at, source_file FROM {args.database}.load_log "

@@ -60,13 +60,6 @@ REPORTS = [
          "policy comparison and target setting.", None),
     ]),
 ]
-OTHER_PROGRAMS = [
-    ("load_sales_to_db.py", "Loads car_dealer_sales.xlsx into the ClickHouse database used by the Why? analysis. "
-                            "Run it on your Mac whenever the Excel file changes, then redeploy."),
-    ("build_site.py", "Builds this website: runs every report program and writes this page."),
-]
-
-
 def run_program(program):
     """Runs one program in a temporary folder with the Excel file; returns (folder, error or None, printed text)."""
     src = ROOT / program
@@ -77,6 +70,8 @@ def run_program(program):
         return work, f"{EXCEL.name} is not in the repository (upload it to GitHub)", ""
     shutil.copy2(src, work / src.name)
     shutil.copy2(EXCEL, work / EXCEL.name)
+    if src.name == "sales_db_report.py" and (ROOT / "load_sales_to_db.py").exists():
+        shutil.copy2(ROOT / "load_sales_to_db.py", work / "load_sales_to_db.py")   # it loads the Excel file if the DB lacks it
     env = dict(os.environ, BROWSER="true", MPLBACKEND="Agg", PYTHONWARNINGS="ignore")   # never try to open a browser
     args = [sys.executable, src.name] + (["--no-open"] if src.name == "sales_db_report.py" else [])
     t0 = time.time()
@@ -90,26 +85,6 @@ def run_program(program):
         last = [l for l in (p.stderr or p.stdout).strip().splitlines() if l.strip()]
         return work, (last[-1] if last else f"exit code {p.returncode}"), p.stdout
     return work, None, p.stdout
-
-
-def code_page(program):
-    """An HTML page showing a program's source code."""
-    path = ROOT / program
-    code = path.read_text(encoding="utf-8") if path.exists() else f"# {program} is not in the repository."
-    name = Path(program).name
-    return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{html.escape(name)}</title><style>
-body{{margin:0;font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#f5f7fb;color:#1e293b}}
-header{{background:#1f3864;color:#fff;padding:14px 22px;display:flex;gap:16px;align-items:center}}
-header a{{color:#bfdbfe;text-decoration:none}} h1{{font-size:18px;margin:0;font-family:ui-monospace,Menlo,monospace}}
-pre{{margin:18px;padding:16px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;overflow:auto;font-size:12.5px;line-height:1.5}}
-</style></head><body><header><a href="../index.html">← All reports</a><h1>{html.escape(program)}</h1>
-<span style="opacity:.75;font-size:13px">{len(code.splitlines())} lines</span></header>
-<pre><code>{html.escape(code)}</code></pre></body></html>"""
-
-
-def code_name(program):
-    return program.replace(" ", "_").replace("/", "__").replace(".py", ".html")
 
 
 def landing_page(results):
@@ -135,13 +110,10 @@ def landing_page(results):
   <div class="top">{badge}</div>
   <h3>{html.escape(title)}</h3>
   <p>{html.escape(desc)}</p>
-  <div class="prog">{html.escape(Path(program).name)}</div>
-  <div class="acts">{action}<a class="code" href="code/{code_name(program)}">View code</a></div>
+  <div class="acts">{action}</div>
 </div>""")
         sections.append(f"""<section><h2>{html.escape(section)} <span>{html.escape(question)}</span></h2>
 <div class="grid">{''.join(cards)}</div></section>""")
-    others = "".join(f"""<li><a href="code/{code_name(p)}"><code>{html.escape(p)}</code></a> {html.escape(d)}</li>"""
-                     for p, d in OTHER_PROGRAMS)
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Car Dealer Sales Analytics</title>
@@ -166,18 +138,13 @@ def landing_page(results):
   .card:hover {{ box-shadow:0 8px 24px rgba(31,56,100,.12); transform:translateY(-2px); }}
   .card.off {{ opacity:.75; }}
   .card h3 {{ margin:8px 0 6px; font-size:17px; }}
-  .card p {{ margin:0 0 12px; color:#475569; font-size:14px; line-height:1.5; flex:1; }}
+  .card p {{ margin:0 0 14px; color:#475569; font-size:14px; line-height:1.5; flex:1; }}
   .tag {{ font-size:11.5px; background:#eef2ff; color:#3730a3; padding:3px 9px; border-radius:999px; }}
   .tag.db {{ background:#ecfdf5; color:#047857; }}
-  .prog {{ font-family:ui-monospace,Menlo,monospace; font-size:12px; color:var(--mute); margin-bottom:12px; }}
   .acts {{ display:flex; align-items:center; justify-content:space-between; gap:10px; }}
   .btn {{ background:var(--accent); color:#fff; text-decoration:none; padding:8px 14px; border-radius:8px; font-size:14px; font-weight:600; }}
   .btn:hover {{ background:#1d4ed8; }}
-  .code {{ color:var(--accent); text-decoration:none; font-size:13px; }}
   .missing {{ color:#b45309; font-size:13px; }}
-  .others {{ background:#fff; border:1px solid var(--line); border-radius:14px; padding:6px 20px; }}
-  .others li {{ margin:10px 0; color:#475569; font-size:14px; }}
-  .others a {{ text-decoration:none; margin-right:6px; }}
   footer {{ color:var(--mute); font-size:13px; text-align:center; padding:10px 24px 30px; }}
 </style></head>
 <body>
@@ -189,8 +156,6 @@ def landing_page(results):
 </div></header>
 <main class="wrap">
 {''.join(sections[i].replace('<section>', f'<section id="s{i}">', 1) for i in range(len(sections)))}
-<section><h2>Other programs <span>run on your own computer</span></h2>
-<ul class="others">{others}</ul></section>
 </main>
 <footer>Built {when} · {built} of {total} reports available</footer>
 </body></html>"""
@@ -199,7 +164,7 @@ def landing_page(results):
 def main():
     if OUT.exists():
         shutil.rmtree(OUT)
-    (OUT / "code").mkdir(parents=True)
+    OUT.mkdir(parents=True)
     results = {}
     for _, _, items in REPORTS:
         for title, program, produced, page, _, needs in items:
@@ -224,9 +189,6 @@ def main():
                 print(f"!!! {title} ({program}) was NOT built: {err}")
             results[program] = err
             shutil.rmtree(work, ignore_errors=True)
-            (OUT / "code" / code_name(program)).write_text(code_page(program), encoding="utf-8")
-    for program, _ in OTHER_PROGRAMS:
-        (OUT / "code" / code_name(program)).write_text(code_page(program), encoding="utf-8")
     (OUT / "index.html").write_text(landing_page(results), encoding="utf-8")
     ok = sum(1 for e in results.values() if e is None)
     missing = [p for p, e in results.items() if e and "not in the repository" in e]
