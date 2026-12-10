@@ -71,6 +71,10 @@ def run_program(program):
     """Runs one program in a temporary folder with the Excel file; returns (folder, error or None, printed text)."""
     src = ROOT / program
     work = Path(tempfile.mkdtemp(prefix="report_"))
+    if not src.exists():
+        return work, f"{program} is not in the repository (upload it to GitHub)", ""
+    if not EXCEL.exists():
+        return work, f"{EXCEL.name} is not in the repository (upload it to GitHub)", ""
     shutil.copy2(src, work / src.name)
     shutil.copy2(EXCEL, work / EXCEL.name)
     env = dict(os.environ, BROWSER="true", MPLBACKEND="Agg", PYTHONWARNINGS="ignore")   # never try to open a browser
@@ -90,7 +94,8 @@ def run_program(program):
 
 def code_page(program):
     """An HTML page showing a program's source code."""
-    code = (ROOT / program).read_text(encoding="utf-8")
+    path = ROOT / program
+    code = path.read_text(encoding="utf-8") if path.exists() else f"# {program} is not in the repository."
     name = Path(program).name
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(name)}</title><style>
@@ -120,6 +125,8 @@ def landing_page(results):
                      else '<span class="tag">Excel data</span>')
             if err is None:
                 action = f'<a class="btn" href="{page}">Open report →</a>'
+            elif "not in the repository" in err:
+                action = '<span class="missing">Not available: the program file was not uploaded to GitHub.</span>'
             else:
                 action = ('<span class="missing">Not available in this deployment'
                           + (": the database could not be reached" if needs == "clickhouse" else "")
@@ -222,6 +229,9 @@ def main():
         (OUT / "code" / code_name(program)).write_text(code_page(program), encoding="utf-8")
     (OUT / "index.html").write_text(landing_page(results), encoding="utf-8")
     ok = sum(1 for e in results.values() if e is None)
+    missing = [p for p, e in results.items() if e and "not in the repository" in e]
+    if missing:
+        print("\nMISSING FROM THE REPOSITORY (upload these to GitHub): " + ", ".join(missing))
     print(f"\nSite written to {OUT}: {ok} of {len(results)} reports built.")
     if ok == 0:
         sys.exit("No report could be built.")
